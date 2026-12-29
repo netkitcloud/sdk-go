@@ -20,7 +20,9 @@ import (
 func TestAppClientRequestsAndDecodes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/app/users/u%2F1" && r.URL.Path != "/api/app/users/u/1" {
-			t.Fatalf("path = %q", r.URL.Path)
+			t.Errorf("path = %q", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusBadRequest)
+			return
 		}
 		for _, name := range []string{"x-nauth-tenant", "x-nauth-app", "x-nauth-request-from", "x-nauth-sdk-version", "x-n-ts", "x-n-nonce", "x-n-signature"} {
 			if r.Header.Get(name) == "" {
@@ -72,6 +74,13 @@ func TestAppClientBusinessErrorAndHTTPError(t *testing.T) {
 }
 
 func TestBuildHTTPClientOptions(t *testing.T) {
+	defaultClient := buildHTTPClient(0, false, false, nil)
+	if defaultClient.Timeout != 5*time.Second {
+		t.Fatalf("default timeout = %s", defaultClient.Timeout)
+	}
+	if err := defaultClient.CheckRedirect(nil, nil); err != http.ErrUseLastResponse {
+		t.Fatalf("redirect error = %v", err)
+	}
 	client := buildHTTPClient(2*time.Second, true, true, nil)
 	if client.Timeout != 2*time.Second || client.CheckRedirect == nil {
 		t.Fatal("client options not applied")
@@ -83,16 +92,31 @@ func TestBuildHTTPClientOptions(t *testing.T) {
 }
 
 func TestSignatureGoldenVector(t *testing.T) {
-	req, _ := http.NewRequest(http.MethodGet, "https://nauth.example/api/app/users/a%2Fb", nil)
-	req.Header.Set("x-n-ts", "1735689600")
-	req.Header.Set("x-n-nonce", "00112233445566778899aabbccddeeff")
-	got := common.SignatureRequestGet(req, req.URL.Query(), []byte("secret-key"))
-	message := strings.Join([]string{"/app/users/a/b", "x-n-ts=1735689600", "x-n-nonce=00112233445566778899aabbccddeeff"}, "&")
-	h := hmac.New(sha256.New, []byte("secret-key"))
-	h.Write([]byte(message))
-	want := hex.EncodeToString(h.Sum(nil))
-	if got != want {
-		t.Fatalf("signature = %s, want %s", got, want)
+	for _, test := range []struct {
+		name, path, wantPath string
+	}{
+		{name: "with api slash", path: "/api/app/users/a%2Fb", wantPath: "/app/users/a/b"},
+		{name: "without api slash", path: "/app/users/a%2Fb", wantPath: "/app/users/a/b"},
+		{name: "non prefix api", path: "/app/api/users/a%2Fb", wantPath: "/app/api/users/a/b"},
+		{name: "space", path: "/app/users/space%20value", wantPath: "/app/users/space value"},
+		{name: "unicode", path: "/app/users/%E7%94%A8%E6%88%B7", wantPath: "/app/users/用户"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "https://nauth.example"+test.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("x-n-ts", "1735689600")
+			req.Header.Set("x-n-nonce", "00112233445566778899aabbccddeeff")
+			got := common.SignatureRequestGet(req, req.URL.Query(), []byte("secret-key"))
+			message := strings.Join([]string{test.wantPath, "x-n-ts=1735689600", "x-n-nonce=00112233445566778899aabbccddeeff"}, "&")
+			h := hmac.New(sha256.New, []byte("secret-key"))
+			h.Write([]byte(message))
+			want := hex.EncodeToString(h.Sum(nil))
+			if got != want {
+				t.Fatalf("signature = %s, want %s", got, want)
+			}
+		})
 	}
 }
 
