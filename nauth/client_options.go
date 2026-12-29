@@ -1,5 +1,10 @@
 package nauth
 
+import (
+	"net/http"
+	"time"
+)
+
 type AuthenticationClientOptions struct {
 	Host                    string
 	Tenant                  string
@@ -10,6 +15,10 @@ type AuthenticationClientOptions struct {
 	TokenEndPointAuthMethod string
 	Issuer                  string
 	UserContext             map[string]interface{}
+	Timeout                 time.Duration
+	DisableKeepAlives       bool
+	DisableHTTP2            bool
+	HTTPClient              *http.Client
 }
 
 type AuthUrlResult struct {

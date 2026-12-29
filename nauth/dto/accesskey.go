@@ -5,6 +5,7 @@ import (
 )
 
 type AccessKey struct {
+	AppID     string `json:"appid,omitempty"`
 	UID       string `json:"uid,omitempty"`
 	AccessKey string `json:"access_key,omitempty"`
 	Secret    string `json:"access_secret,omitempty"`

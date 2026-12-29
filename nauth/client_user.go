@@ -48,12 +48,11 @@ func (c *AuthenticationClient) GetUser() (*dto.User, error) {
 }
 
 func (c *AuthenticationClient) GetUserByToken(token string) (*dto.User, error) {
-	c.AccessToken = token
-	body, err := c.SendHttpRequest(fmt.Sprintf("/oauth/%s/userinfo", c.options.Tenant), http.MethodGet, nil)
+	body, err := c.SendHttpRequestWithToken(token, fmt.Sprintf("/oauth/%s/userinfo", c.options.Tenant), http.MethodGet, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.responseGetUser(body)
+	return c.parseUser(body)
 }
 
 // 修改手机号
