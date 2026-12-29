@@ -9,6 +9,16 @@ import (
 	"github.com/netkitcloud/sdk-go/seanet/param"
 )
 
+// CreateDevice 创建设备。
+func (c *SeanetClient) CreateDevice(params *param.CreateDevice) error {
+	if err := c.validate.Struct(params); err != nil {
+		return err
+	}
+
+	_, err := c.SendHttpRequest(apiDevice, http.MethodPost, params)
+	return err
+}
+
 // 获取设备详情
 func (c *SeanetClient) GetDevice(sn string) (resp dto.DeviceDto, err error) {
 	uri := fmt.Sprintf(apiModifyDevice, sn)

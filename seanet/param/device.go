@@ -22,6 +22,7 @@ type CreateDevice struct {
 	HwinfoGroupId    string                 `json:"hwinfo_group_id"`
 	TaskId           string                 `json:"task_id"`
 	HwVersion        string                 `json:"hw_version"`
+	ProductModelId   string                 `json:"product_model_id"`
 }
 
 type QueryDevice struct {

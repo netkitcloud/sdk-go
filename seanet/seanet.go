@@ -16,6 +16,8 @@ const (
 	apiProduct       = "/product"
 	apiModifyProduct = "/product/%s"
 
+	apiProductModel = "/product_model"
+
 	apiDevice       = "/device"
 	apiModifyDevice = "/device/%s"
 

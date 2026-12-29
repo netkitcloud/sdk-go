@@ -36,3 +36,14 @@ type ListProductDto struct {
 	Data []Product
 	common.BaseListResponse
 }
+
+type ProductModel struct {
+	Id         string `json:"id"`
+	Name       string `json:"name"`
+	ProductKey string `json:"product_key"`
+}
+
+type ListProductModelDto struct {
+	Data []ProductModel
+	common.BaseListResponse
+}

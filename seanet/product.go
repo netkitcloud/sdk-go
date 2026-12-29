@@ -44,3 +44,20 @@ func (c *SeanetClient) ListProduct(param common.PaginationParams) (resp dto.List
 	}
 	return
 }
+
+// 获取产品型号列表
+func (c *SeanetClient) ListProductModel(param common.PaginationParams) (resp dto.ListProductModelDto, err error) {
+	if err = c.validate.Struct(param); err != nil {
+		return
+	}
+
+	body, err := c.SendHttpRequest(apiProductModel, http.MethodGet, param)
+	if err != nil {
+		return
+	}
+
+	if err = common.ParserDto(body, &resp); err != nil {
+		return
+	}
+	return
+}
