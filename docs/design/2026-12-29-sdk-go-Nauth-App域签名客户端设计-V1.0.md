@@ -146,7 +146,7 @@ strings.Join([]string{
 
 `signPath` 不含 `=`。`x-n-ts` 固定在 `x-n-nonce` 之前，两者均在排序 query KV 之前，所有片段均不做 URL 编码。query KV 的格式为 `key=value`，排序只比较 key，值按请求中出现的顺序保留。Body 字段按同一 key 排序后追加到 `sortedQueryKV`，GET App 接口没有 Body。
 
-当 Host 为 `https://nauth.netkit.cloud/api` 这类带 `/api` 前缀时，仅用 `strings.TrimPrefix(req.URL.Path, "/api")` 剥离一个前导 `/api`，Host 不带 `/api` 时保持原路径。禁止使用 `strings.Replace`，避免误删路径中间或参数值里的 `/api`。`signPath` 与服务端 `c.Request.URL.Path` 均按 Go HTTP URL 解码后的路径对齐，路径参数先用 `url.PathEscape` 构造请求，再以服务端收到的解码后 `Path` 参与签名。特殊字符路径参数的黄金向量固定覆盖空格、`+`、`/` 和 Unicode，客户端与 Nauth `SignatureGinRequest` 使用相同解码结果。
+当 Host 为 `https://nauth.netkit.cloud/api` 这类带 `/api` 前缀时，仅用 `strings.TrimPrefix(req.URL.Path, "/api")` 剥离一个前导 `/api`，Host 不带 `/api` 时保持原路径。禁止使用 `strings.Replace`，避免误删路径中间或参数值里的 `/api`。`signPath` 与服务端 `c.Request.URL.Path` 均按 Go HTTP URL 解码后的路径对齐，路径参数先用 `url.PathEscape` 构造请求，再以服务端收到的解码后 `Path` 参与签名。特殊字符路径参数的黄金向量固定覆盖空格、`+`、`/` 和 Unicode，客户端与 Nauth `SignatureGinRequest` 使用相同解码结果。含 `/` 的路径参数向量仅用于签名纯函数对齐，当前 App GET 接口不支持重复 query key。
 
 调用方不复用 nonce，签名错误由 `HTTPError` 透传。
 
@@ -154,13 +154,13 @@ strings.Join([]string{
 
 本期统一收口 `buildHTTPClient` 的调用范围。`AppClient`、`AuthenticationClient`（`nauth/client.go`）和 `AuthenticationAdmin`（`nauth/admin.go`）均使用该函数，彻底移除 `InsecureSkipVerify: true` 和无超时客户端。
 
-`buildHTTPClient` 在未注入 `HTTPClient` 时创建 `http.Client`，默认 `Timeout` 为 5 秒，`CheckRedirect` 返回 `http.ErrUseLastResponse`。Transport 恢复标准 TLS 证书校验，不设置 `InsecureSkipVerify`。`DisableKeepAlives` 映射到 `http.Transport.DisableKeepAlives`。`DisableHTTP2` 为 true 时设置 `ForceAttemptHTTP2=false`，并将 `TLSNextProto` 设为 `make(map[string]func(string, *tls.Conn) http.RoundTripper)`，禁止 HTTP/2 协商。`HTTPClient` 非空时直接复用，支持调用方提供自定义 Transport、CA、重定向策略或更长超时。
+`buildHTTPClient` 在未注入 `HTTPClient` 时创建 `http.Client`，默认 `Timeout` 为 5 秒，`CheckRedirect` 返回 `http.ErrUseLastResponse`，并将产物保存为客户端实例字段供后续请求复用。Transport 恢复标准 TLS 证书校验，不设置 `InsecureSkipVerify`。`DisableKeepAlives` 映射到 `http.Transport.DisableKeepAlives`。`DisableHTTP2` 为 true 时设置 `ForceAttemptHTTP2=false`，并将 `TLSNextProto` 设为 `make(map[string]func(string, *tls.Conn) http.RoundTripper)`，禁止 HTTP/2 协商。`HTTPClient` 非空时直接复用，支持调用方提供自定义 Transport、CA、重定向策略或更长超时。
 
 HTTP 请求体、响应体均关闭。客户端不自动重试非幂等请求。GET 结果未知时由调用方按业务资源再次查询。
 
 ## 6. 并发与错误模型
 
-`GetUserByToken` 的完整隔离路径为：在 `client_user.go` 获取 token 后只保存在当前调用的局部变量，调用 `nauth/client.go` 内部请求级发送方法，将 token 作为参数传给 `SendHttpRequestWithToken`，该方法不读取或写入共享 `c.AccessToken`。响应使用不调用 `SetCurrentUser` 或 `SetToken` 的纯解析函数，仅返回当前调用的用户结果。因此 `responseGetUser` 不再写 `c.ClientUser`/`c.AccessToken`，既有 `SendHttpRequest` 对共享 token 的读取路径也不参与该调用。若复用现有请求构造逻辑，必须通过独立临时客户端承载局部 token，且不得写回共享字段。`nauth/client.go` 列入开发计划。
+`GetUserByToken` 的完整隔离路径为：在 `client_user.go` 获取 token 后只保存在当前调用的局部变量，调用 `nauth/client.go` 内部请求级发送方法，将 token 作为参数传给 `SendHttpRequestWithToken`，该方法不读取或写入共享 `c.AccessToken`。新增纯解析函数只返回当前调用的用户结果，不调用 `SetCurrentUser` 或 `SetToken`，原 `responseGetUser` 及其既有 `SetCurrentUser` 保留给其他调用路径，不删除。若复用现有请求构造逻辑，必须通过独立临时客户端承载局部 token，且不得写回共享字段。`nauth/client.go` 列入开发计划。
 
 AppClient 为不可变配置，单个实例可并发调用，nonce、请求头和签名均为请求局部变量。
 
@@ -184,7 +184,7 @@ HTTPError 解析规则如下：
 | 非 2xx，JSON | 返回 HTTPError，保留 HTTP 状态及 JSON `code`/`message`，`RequestID` 取 `x-request-id`，`Body` 保留截断后的原始字节。 |
 | 非 2xx，非 JSON | 返回 HTTPError，`Code=0`，`Message` 使用 HTTP 状态文本，`RequestID` 取 `x-request-id`，`Body` 保留截断后的原始字节，例如网关 502 HTML。 |
 
-非 2xx 分支在读取并截断响应体后立即关闭 `resp.Body`，测试必须断言该响应体已关闭。网络超时、TLS、JSON 解析和本地参数错误使用包级可判断错误。`20132` 表示 AK 不存在，`10002` 表示用户不存在，调用方可按业务码精细处理。
+非 2xx 分支在读取并截断响应体后立即关闭 `resp.Body`，`HTTPError.Body` 截断上限为 4 KiB，测试必须断言该响应体已关闭。网络超时、TLS、JSON 解析和本地参数错误使用包级可判断错误。`20132` 表示 AK 不存在，`10002` 表示用户不存在，调用方可按业务码精细处理。
 
 ## 7. 向后兼容与破坏性变更
 
@@ -231,15 +231,11 @@ HTTPError 解析规则如下：
 
 ## 11. 项目内文档引用
 
-| 文档 | 用途 |
-| --- | --- |
-| 本设计冻结契约基线 Commit `3315d14` | `/app/*` 路径、请求头、错误码和 DTO 的已确认基线 |
+无。
 
 ## 12. 外部文件
 
-| 文件名 | 用途 |
-| --- | --- |
-| `2026-12-29-Nauth-App域AK鉴权与权限收敛后端设计-V1.0.md` | Nauth App 域路径、签名、请求头、错误码和 DTO 来源 |
+- `2026-12-29-Nauth-App域AK鉴权与权限收敛后端设计-V1.0.md`
 
 ## 13. 设计确认记录
 
