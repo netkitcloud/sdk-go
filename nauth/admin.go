@@ -2,7 +2,6 @@ package nauth
 
 import (
 	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ type AuthenticationAdmin struct {
 	ClientUser  *dto.User
 	UserContext map[string]interface{}
 	validate    *validator.Validate
+	httpClient  *http.Client
 }
 
 func NewAdmin(options *AuthenticationClientOptions) (*AuthenticationAdmin, error) {
@@ -43,6 +43,7 @@ func NewAdmin(options *AuthenticationClientOptions) (*AuthenticationAdmin, error
 		options:     options,
 		UserContext: options.UserContext,
 		validate:    validate,
+		httpClient:  buildHTTPClient(options.Timeout, options.DisableKeepAlives, options.DisableHTTP2, options.HTTPClient),
 	}, nil
 }
 
@@ -98,24 +99,9 @@ func (c *AuthenticationAdmin) SendHttpRequest(requestUrl string, method string, 
 		req.Header.Add("x-n-signature", sig)
 	}
 
-	client := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-	}
-	resp, err := client.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	body, err := ioutil.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		return nil, errors.New("http status: " + strconv.FormatInt(int64(resp.StatusCode), 10) + " body: " + string(body))
-	}
-
-	return body, nil
+	return readHTTPResponse(resp)
 }

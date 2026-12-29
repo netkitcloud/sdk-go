@@ -2,13 +2,10 @@ package nauth
 
 import (
 	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
-	"strconv"
 
 	"net/http"
 	"net/url"
@@ -25,6 +22,7 @@ type AuthenticationClient struct {
 	UserContext map[string]interface{}
 	options     *AuthenticationClientOptions
 	validate    *validator.Validate
+	httpClient  *http.Client
 }
 
 const (
@@ -56,6 +54,7 @@ func NewClient(options *AuthenticationClientOptions) (*AuthenticationClient, err
 		options:     options,
 		UserContext: options.UserContext,
 		validate:    validate,
+		httpClient:  buildHTTPClient(options.Timeout, options.DisableKeepAlives, options.DisableHTTP2, options.HTTPClient),
 	}, nil
 }
 
@@ -76,6 +75,15 @@ func (c *AuthenticationClient) SetCurrentUser(user *dto.User) (*dto.User, error)
 }
 
 func (c *AuthenticationClient) responseGetUser(b []byte) (*dto.User, error) {
+	resultUser, err := c.parseUser(b)
+	if err != nil {
+		return nil, err
+	}
+	c.SetCurrentUser(resultUser)
+	return resultUser, nil
+}
+
+func (c *AuthenticationClient) parseUser(b []byte) (*dto.User, error) {
 	var p fastjson.Parser
 	v, err := p.Parse(string(b))
 	if err != nil {
@@ -94,7 +102,6 @@ func (c *AuthenticationClient) responseGetUser(b []byte) (*dto.User, error) {
 		return nil, err
 	}
 
-	c.SetCurrentUser(&resultUser)
 	return &resultUser, nil
 }
 
@@ -159,26 +166,55 @@ func (c *AuthenticationClient) SendHttpRequest(requestUrl string, method string,
 		}
 	}
 
-	client := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-	}
-	resp, err := client.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	body, err := ioutil.ReadAll(resp.Body)
+	return readHTTPResponse(resp)
+}
+
+func (c *AuthenticationClient) SendHttpRequestWithToken(token, requestURL, method string, reqDto interface{}) ([]byte, error) {
+	return c.sendHttpRequest(token, requestURL, method, reqDto)
+}
+
+func (c *AuthenticationClient) sendHttpRequest(token, requestURL, method string, reqDto interface{}) ([]byte, error) {
+	data, _ := json.Marshal(&reqDto)
+	req, err := http.NewRequest(method, joinURL(c.options.Host, requestURL), nil)
 	if err != nil {
 		return nil, err
 	}
-	resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		return nil, errors.New("http status: " + strconv.FormatInt(int64(resp.StatusCode), 10))
+	if method != http.MethodGet {
+		req.Header.Set("Content-Type", "application/json;charset=UTF-8")
 	}
-
-	return body, nil
+	req.Header.Set("x-nauth-tenant", c.options.Tenant)
+	req.Header.Set("x-nauth-app", c.options.AppId)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for key, value := range commonHeaders {
+		req.Header.Set(key, value)
+	}
+	if method != http.MethodGet && reqDto != nil {
+		data, err := json.Marshal(reqDto)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+	} else if reqDto != nil {
+		var variables map[string]interface{}
+		if json.Unmarshal(data, &variables) == nil {
+			q := req.URL.Query()
+			for key, value := range variables {
+				q.Set(key, fmt.Sprint(value))
+			}
+			req.URL.RawQuery = q.Encode()
+		}
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	return readHTTPResponse(resp)
 }
 
 // TO USE: cli.NewClientWithToken(token).AddAccessKey

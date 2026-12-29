@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -21,6 +22,11 @@ func SignatureString(str string, key []byte) string {
 	hash := h.Sum(nil)
 	result := fmt.Sprintf("%x", hash)
 	return result
+}
+
+// SignatureEqual compares hexadecimal signatures without leaking the first mismatching byte.
+func SignatureEqual(expected, actual string) bool {
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) == 1
 }
 
 func SignatureSortMap(requestMap map[string]interface{}, key []byte) string {
@@ -54,7 +60,7 @@ func SignatureRequestBody(req *http.Request, d interface{}, key []byte) string {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	str = append(str, strings.Replace(req.URL.Path, "/api", "", 1))
+	str = append(str, strings.TrimPrefix(req.URL.Path, "/api"))
 	str = append(str, fmt.Sprint("x-n-ts=", req.Header.Get("x-n-ts")))
 	str = append(str, fmt.Sprint("x-n-nonce=", req.Header.Get("x-n-nonce")))
 
@@ -73,7 +79,7 @@ func SignatureRequestGet(req *http.Request, querys url.Values, key []byte) strin
 	sort.Strings(keys)
 	var str []string
 
-	str = append(str, strings.Replace(req.URL.Path, "/api", "", 1))
+	str = append(str, strings.TrimPrefix(req.URL.Path, "/api"))
 	str = append(str, fmt.Sprint("x-n-ts=", req.Header.Get("x-n-ts")))
 	str = append(str, fmt.Sprint("x-n-nonce=", req.Header.Get("x-n-nonce")))
 
@@ -105,8 +111,6 @@ func SignatureGinRequest(c *gin.Context, key []byte) string {
 		c.Request.Body = ioutil.NopCloser(bytes.NewBuffer(body))
 		variables := make(map[string]interface{})
 		json.Unmarshal(body, &variables)
-		fmt.Println(string(body))
-		fmt.Println(variables)
 		for key := range variables {
 			keys = append(keys, key)
 		}
@@ -114,7 +118,6 @@ func SignatureGinRequest(c *gin.Context, key []byte) string {
 		for _, key := range keys {
 			str = append(str, fmt.Sprintf("%s=%v", key, variables[key]))
 		}
-		fmt.Println(str)
 	}
 
 	return SignatureString(strings.Join(str, "&"), key)
