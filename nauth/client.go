@@ -92,7 +92,11 @@ func (c *AuthenticationClient) parseUser(b []byte) (*dto.User, error) {
 
 	if !v.GetBool("status") {
 		msg := v.GetStringBytes("message")
-		return nil, errors.New(string(msg))
+		n := len(b)
+		if n > maxHTTPErrorBody {
+			n = maxHTTPErrorBody
+		}
+		return nil, &HTTPError{StatusCode: http.StatusOK, Code: v.GetInt("code"), Message: string(msg), Body: append([]byte(nil), b[:n]...)}
 	}
 
 	byteUser := v.GetObject("data").MarshalTo(nil)
